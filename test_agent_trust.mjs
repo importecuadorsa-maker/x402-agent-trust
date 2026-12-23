@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   BASE_NETWORK,
   BASE_USDC,
   PAY_TO,
+  VERSION,
   auditAgentCardPayload,
   auditMcpToolsPayload,
   handleRequest,
@@ -212,7 +214,126 @@ async function runTests() {
   const redirBody = await rRedirSsrf.json();
   assert.ok(redirBody.error.includes("SSRF_BLOCKED"));
 
-  console.log("ALL 8 x402-agent-trust TESTS PASSED");
+  // 9. Registry manifests (server.json <= 100 chars + websiteUrl, glama.json) & CORS headers
+  const serverJson = JSON.parse(readFileSync(new URL("./server.json", import.meta.url), "utf8"));
+  assert.equal(serverJson.$schema, "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json");
+  assert.ok(serverJson.description.length <= 100);
+  assert.equal(serverJson.websiteUrl, "https://x402-agent-trust.xiaolin-tools.workers.dev");
+  assert.equal(serverJson.version, VERSION);
+
+  const glamaJson = JSON.parse(readFileSync(new URL("./glama.json", import.meta.url), "utf8"));
+  assert.equal(glamaJson.$schema, "https://glama.ai/mcp/schemas/server.json");
+  assert.ok(glamaJson.maintainers.includes("importecuadorsa-maker"));
+
+  assert.ok(rHealth.headers.get("Access-Control-Allow-Headers").includes("Mcp-Protocol-Version"));
+  assert.ok(rHealth.headers.get("Access-Control-Expose-Headers").includes("Mcp-Session-Id"));
+
+  // 10. New discovery endpoints: /.well-known/x402, /openapi.json, SEP-2127 server card, A2A agent card & 405 on GET/DELETE /mcp
+  const rWkX402 = await handleRequest(new Request("https://trust.example/.well-known/x402"));
+  assert.equal(rWkX402.status, 200);
+  const wkX402 = await rWkX402.json();
+  assert.equal(wkX402.version, 1);
+  assert.deepEqual(wkX402.resources, [
+    "https://trust.example/v1/trust/mcp-audit",
+    "https://trust.example/v1/trust/x402-endpoint",
+    "https://trust.example/v1/trust/agent-card",
+  ]);
+  assert.ok(wkX402.instructions.length > 10);
+
+  const rOpenApi = await handleRequest(new Request("https://trust.example/openapi.json"));
+  assert.equal(rOpenApi.status, 200);
+  const openapi = await rOpenApi.json();
+  assert.equal(openapi.openapi, "3.1.0");
+  assert.equal(openapi.paths["/v1/trust/mcp-audit"].get["x-payment-info"].price.amount, "0.015");
+  assert.equal(openapi.paths["/v1/trust/x402-endpoint"].get["x-payment-info"].price.amount, "0.010");
+  assert.equal(openapi.paths["/v1/trust/agent-card"].get["x-payment-info"].price.amount, "0.010");
+  assert.ok(openapi.paths["/v1/trust/mcp-audit"].get.responses["402"]);
+  assert.ok(openapi.paths["/v1/trust/inspect-header"].get.responses["200"]);
+
+  for (const cardPath of ["/.well-known/mcp/server-card.json", "/mcp/server-card"]) {
+    const rCard = await handleRequest(new Request(`https://trust.example${cardPath}`));
+    assert.equal(rCard.status, 200);
+    const card = await rCard.json();
+    assert.equal(card.$schema, "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json");
+    assert.ok(card.description.length <= 100);
+    assert.equal(card.remotes[0].type, "streamable-http");
+    assert.equal(card.remotes[0].url, "https://trust.example/mcp");
+    assert.equal("tools" in card, false);
+  }
+
+  const rAgentCard = await handleRequest(new Request("https://trust.example/.well-known/agent-card.json"));
+  assert.equal(rAgentCard.status, 200);
+  const agentCard = await rAgentCard.json();
+  assert.equal(agentCard.url, "https://trust.example");
+  assert.deepEqual(agentCard.capabilities, { streaming: false, pushNotifications: false });
+  assert.ok(agentCard.skills.length >= 3);
+
+  for (const m of ["GET", "DELETE"]) {
+    const r405 = await handleRequest(new Request("https://trust.example/mcp", { method: m }));
+    assert.equal(r405.status, 405);
+    assert.equal(r405.headers.get("Allow"), "POST, OPTIONS");
+  }
+
+  // 11. Tool annotations & @x402/mcp unpaid envelope (402 default & 200 when x402/mcp-v2=true)
+  for (const t of listJson.result.tools) {
+    assert.equal(t.annotations.readOnlyHint, true);
+    assert.equal(typeof t.annotations.openWorldHint, "boolean");
+  }
+  assert.equal(listJson.result.tools.find((t) => t.name === "inspect_x402_header").annotations.openWorldHint, false);
+
+  const unpaidBody = await rPaidUnpaid.json();
+  assert.equal(unpaidBody.id, 4);
+  assert.equal(unpaidBody.result.isError, true);
+  assert.equal(unpaidBody.result.structuredContent.x402Version, 2);
+
+  const rUnpaidV2 = await handleRequest(
+    new Request("https://trust.example/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/call",
+        params: { name: "audit_mcp_server", arguments: { url: "https://remote.example/mcp" }, _meta: { "x402/mcp-v2": true } },
+      }),
+    })
+  );
+  assert.equal(rUnpaidV2.status, 200);
+  assert.ok(rUnpaidV2.headers.get("PAYMENT-REQUIRED"));
+  const unpaidV2Json = await rUnpaidV2.json();
+  assert.equal(unpaidV2Json.result.isError, true);
+  assert.equal(unpaidV2Json.result.structuredContent.x402Version, 2);
+
+  // 12. Native @x402/mcp JS object in params._meta["x402/payment"] + result._meta["x402/payment-response"]
+  assert.equal(paidJson.result._meta["x402/payment-response"].success, true);
+  assert.equal(paidJson.result._meta["x402/payment-response"].network, BASE_NETWORK);
+
+  const rPaidMetaObj = await handleRequest(
+    new Request("https://trust.example/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: {
+          name: "audit_mcp_server",
+          arguments: { url: "https://remote.example/mcp" },
+          _meta: { "x402/payment": { x402Version: 2, payload: { sig: "native-obj-sig" } } },
+        },
+      }),
+    }),
+    {},
+    mockFetch
+  );
+  assert.equal(rPaidMetaObj.status, 200);
+  assert.ok(rPaidMetaObj.headers.get("PAYMENT-RESPONSE"));
+  const paidMetaJson = await rPaidMetaObj.json();
+  assert.equal(paidMetaJson.result.structuredContent.verdict, "TRUSTED");
+  assert.equal(paidMetaJson.result._meta["x402/payment-response"].success, true);
+  assert.equal(paidMetaJson.result._meta["x402/payment-response"].settlement.transaction, "0xmocktx");
+
+  console.log("ALL 12 x402-agent-trust TESTS PASSED");
 }
 
 runTests().catch((err) => {
