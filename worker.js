@@ -19,6 +19,7 @@ export const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 export const BASE_NETWORK = "eip155:8453";
 export const DEFAULT_FACILITATOR = "https://facilitator.payai.network";
 export const VERSION = "0.1.0";
+const SERVER_DESCRIPTION = "Pre-flight trust auditor for MCP tool poisoning, x402 endpoints & A2A cards (Remote MCP + x402).";
 
 const MAX_BODY_BYTES = 262_144; // 256 KB safety cap
 const FETCH_TIMEOUT_MS = 8_000;
@@ -27,8 +28,8 @@ const MAX_REDIRECTS = 3;
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Accept, PAYMENT-SIGNATURE, X-PAYMENT, Mcp-Session-Id",
-  "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-Payment-Required",
+  "Access-Control-Allow-Headers": "Content-Type, Accept, PAYMENT-SIGNATURE, X-PAYMENT, Mcp-Session-Id, Mcp-Protocol-Version",
+  "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-Payment-Required, Mcp-Session-Id",
 };
 
 const ZERO_OR_BURN_ADDRS = new Set([
@@ -118,6 +119,7 @@ const MCP_TOOLS = [
   {
     name: "inspect_x402_header",
     description: "FREE: Offline inspect and validate a Base64-encoded x402 PAYMENT-REQUIRED header for testnet spoofing, zero payTo, and Bazaar metadata.",
+    annotations: { readOnlyHint: true, openWorldHint: false },
     inputSchema: {
       type: "object",
       properties: { header: { type: "string", description: "Base64-encoded PAYMENT-REQUIRED header value" } },
@@ -127,6 +129,7 @@ const MCP_TOOLS = [
   {
     name: "audit_mcp_server",
     description: `PAID ($${BAZAAR_META.mcpAudit.priceUsd} Base USDC via x402 v2): ${BAZAAR_META.mcpAudit.description}`,
+    annotations: { readOnlyHint: true, openWorldHint: true },
     inputSchema: {
       type: "object",
       properties: { url: { type: "string", description: "Public HTTPS URL of the remote Streamable HTTP MCP endpoint" } },
@@ -136,6 +139,7 @@ const MCP_TOOLS = [
   {
     name: "audit_x402_endpoint",
     description: `PAID ($${BAZAAR_META.x402Endpoint.priceUsd} Base USDC via x402 v2): ${BAZAAR_META.x402Endpoint.description}`,
+    annotations: { readOnlyHint: true, openWorldHint: true },
     inputSchema: {
       type: "object",
       properties: { url: { type: "string", description: "Public HTTPS URL of the x402 endpoint to probe" } },
@@ -145,6 +149,7 @@ const MCP_TOOLS = [
   {
     name: "audit_agent_card",
     description: `PAID ($${BAZAAR_META.agentCard.priceUsd} Base USDC via x402 v2): ${BAZAAR_META.agentCard.description}`,
+    annotations: { readOnlyHint: true, openWorldHint: true },
     inputSchema: {
       type: "object",
       properties: { url: { type: "string", description: "Public HTTPS origin or agent card URL" } },
@@ -625,15 +630,49 @@ function buildPaymentRequiredPayload(resourceUrl, meta) {
 
 function paymentRequiredResponse(resourceUrl, meta) {
   const payload = buildPaymentRequiredPayload(resourceUrl, meta);
-  return jsonResponse(payload, 402, { "PAYMENT-REQUIRED": encodeBase64Json(payload) });
+  return jsonResponse(payload, 402, {
+    "PAYMENT-REQUIRED": encodeBase64Json(payload),
+    "X-Payment-Required": "x402",
+  });
 }
 
-async function verifyAndSettle(paymentHeader, resourceUrl, meta, facilitatorUrl, fetchFn) {
+function mcpPaymentRequiredResponse(id, resourceUrl, meta, params = {}) {
+  const payload = buildPaymentRequiredPayload(resourceUrl, meta);
+  const useMcpV2 = Boolean(params && params._meta && params._meta["x402/mcp-v2"] === true);
+  return jsonResponse(
+    {
+      jsonrpc: "2.0",
+      id,
+      result: {
+        isError: true,
+        content: [{ type: "text", text: JSON.stringify(payload) }],
+        structuredContent: payload,
+      },
+    },
+    useMcpV2 ? 200 : 402,
+    {
+      "PAYMENT-REQUIRED": encodeBase64Json(payload),
+      "X-Payment-Required": "x402",
+    }
+  );
+}
+
+async function verifyAndSettle(paymentInput, resourceUrl, meta, facilitatorUrl, fetchFn) {
   let paymentPayload;
-  try {
-    paymentPayload = decodeBase64Json(paymentHeader);
-  } catch {
-    return { ok: false, stage: "decode", detail: "Malformed base64 PAYMENT-SIGNATURE header" };
+  if (typeof paymentInput === "object" && paymentInput !== null && !Array.isArray(paymentInput)) {
+    paymentPayload = paymentInput;
+  } else if (typeof paymentInput === "string") {
+    try {
+      paymentPayload = decodeBase64Json(paymentInput);
+    } catch {
+      try {
+        paymentPayload = JSON.parse(paymentInput);
+      } catch {
+        return { ok: false, stage: "decode", detail: "Malformed base64 PAYMENT-SIGNATURE header" };
+      }
+    }
+  } else {
+    return { ok: false, stage: "decode", detail: "Unsupported x402 payment payload" };
   }
 
   const paymentRequirements = buildPaymentRequiredPayload(resourceUrl, meta).accepts[0];
@@ -651,6 +690,138 @@ async function verifyAndSettle(paymentHeader, resourceUrl, meta, facilitatorUrl,
   const sJson = await sResp.json();
   if (sJson.success === false) return { ok: false, stage: "settle_rejected", detail: sJson };
   return { ok: true, detail: sJson };
+}
+
+function buildOpenApiSpec(origin) {
+  const makePaidGetOp = (operationId, meta) => ({
+    get: {
+      operationId,
+      summary: meta.title,
+      description: meta.description,
+      "x-payment-info": {
+        protocols: ["x402"],
+        price: { mode: "fixed", currency: "USD", amount: meta.priceUsd },
+      },
+      parameters: Object.entries(meta.paramDocs || {}).map(([name, doc]) => ({
+        name,
+        in: "query",
+        required: (meta.requiredParams || []).includes(name),
+        description: doc.description || name,
+        schema: { type: doc.type || "string" },
+        ...(meta.input && meta.input.queryParams && meta.input.queryParams[name] !== undefined
+          ? { example: String(meta.input.queryParams[name]) }
+          : {}),
+      })),
+      responses: {
+        "200": {
+          description: "Paid trust audit result (includes PAYMENT-RESPONSE header)",
+          headers: {
+            "PAYMENT-RESPONSE": { description: "Base64-encoded x402 v2 settlement receipt", schema: { type: "string" } },
+          },
+          content: { "application/json": { schema: { type: "object" }, example: meta.outputExample } },
+        },
+        "402": {
+          description: "Payment Required (x402 v2 Base Mainnet USDC; includes PAYMENT-REQUIRED header)",
+          headers: {
+            "PAYMENT-REQUIRED": { description: "Base64-encoded x402 v2 payment requirements", schema: { type: "string" } },
+          },
+          content: { "application/json": { schema: { type: "object" } } },
+        },
+      },
+    },
+  });
+
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: "x402 Agent Trust",
+      version: VERSION,
+      description: SERVER_DESCRIPTION,
+    },
+    servers: [{ url: origin }],
+    paths: {
+      "/health": {
+        get: {
+          operationId: "getHealth",
+          summary: "Service health and x402 payment configuration",
+          responses: {
+            "200": {
+              description: "Service health status",
+              content: { "application/json": { schema: { type: "object" } } },
+            },
+          },
+        },
+      },
+      "/v1/trust/inspect-header": {
+        get: {
+          operationId: "inspectX402Header",
+          summary: "Free offline PAYMENT-REQUIRED header validator",
+          parameters: [
+            {
+              name: "header",
+              in: "query",
+              required: true,
+              description: "Base64-encoded x402 PAYMENT-REQUIRED header value",
+              schema: { type: "string" },
+            },
+          ],
+          responses: {
+            "200": {
+              description: "Header trust analysis report",
+              content: { "application/json": { schema: { type: "object" } } },
+            },
+          },
+        },
+      },
+      "/v1/trust/mcp-audit": makePaidGetOp("auditMcpServer", BAZAAR_META.mcpAudit),
+      "/v1/trust/x402-endpoint": makePaidGetOp("auditX402Endpoint", BAZAAR_META.x402Endpoint),
+      "/v1/trust/agent-card": makePaidGetOp("auditAgentCard", BAZAAR_META.agentCard),
+    },
+  };
+}
+
+function buildServerCard(origin) {
+  return {
+    $schema: "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+    name: "io.github.importecuadorsa-maker/x402-agent-trust",
+    title: "x402 Agent Trust",
+    version: VERSION,
+    description: SERVER_DESCRIPTION,
+    websiteUrl: origin,
+    remotes: [{ type: "streamable-http", url: `${origin}/mcp` }],
+  };
+}
+
+function buildAgentCard(origin) {
+  return {
+    name: "x402 Agent Trust",
+    description: SERVER_DESCRIPTION,
+    url: origin,
+    version: VERSION,
+    capabilities: { streaming: false, pushNotifications: false },
+    defaultInputModes: ["application/json"],
+    defaultOutputModes: ["application/json"],
+    skills: [
+      {
+        id: "audit-mcp-server",
+        name: "Remote MCP Server Tool-Poisoning Audit",
+        description: BAZAAR_META.mcpAudit.description,
+        tags: ["mcp", "security", "tool-poisoning", "prompt-injection", "x402"],
+      },
+      {
+        id: "audit-x402-endpoint",
+        name: "Live x402 Endpoint Compliance Audit",
+        description: BAZAAR_META.x402Endpoint.description,
+        tags: ["x402", "payments", "bazaar", "security"],
+      },
+      {
+        id: "audit-agent-card",
+        name: "A2A Agent Card & Discovery Audit",
+        description: BAZAAR_META.agentCard.description,
+        tags: ["a2a", "agent-card", "trust", "security", "x402"],
+      },
+    ],
+  };
 }
 
 async function handleMcpPost(request, env, facilitatorUrl, fetchFn) {
@@ -701,18 +872,19 @@ async function handleMcpPost(request, env, facilitatorUrl, fetchFn) {
       return jsonResponse({ jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${toolName}` } }, 404);
     }
 
-    const paymentHeader =
+    const paymentInput =
+      (params._meta && params._meta["x402/payment"]) ||
       request.headers.get("PAYMENT-SIGNATURE") ||
       request.headers.get("X-PAYMENT") ||
       (params._meta && params._meta.x402Payment) ||
       args._x402_payment;
 
     const resourceUrl = `${new URL(request.url).origin}/mcp#${toolName}`;
-    if (!paymentHeader) {
-      return paymentRequiredResponse(resourceUrl, meta);
+    if (!paymentInput) {
+      return mcpPaymentRequiredResponse(id, resourceUrl, meta, params);
     }
 
-    const settlement = await verifyAndSettle(paymentHeader, resourceUrl, meta, facilitatorUrl, fetchFn);
+    const settlement = await verifyAndSettle(paymentInput, resourceUrl, meta, facilitatorUrl, fetchFn);
     if (!settlement.ok) {
       return jsonResponse({ jsonrpc: "2.0", id, error: { code: 402, message: "Invalid or unsettled x402 payment", data: settlement.detail } }, 402);
     }
@@ -724,10 +896,19 @@ async function handleMcpPost(request, env, facilitatorUrl, fetchFn) {
           : toolName === "audit_x402_endpoint"
             ? await runX402Audit(args.url, fetchFn, opts)
             : await runAgentCardAudit(args.url, fetchFn, opts);
+      const paymentResponseMeta = { success: true, network: BASE_NETWORK, settlement: settlement.detail };
       return jsonResponse(
-        { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(out, null, 2) }], structuredContent: out } },
+        {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            content: [{ type: "text", text: JSON.stringify(out, null, 2) }],
+            structuredContent: out,
+            _meta: { "x402/payment-response": paymentResponseMeta },
+          },
+        },
         200,
-        { "PAYMENT-RESPONSE": encodeBase64Json({ success: true, network: BASE_NETWORK, settlement: settlement.detail }) }
+        { "PAYMENT-RESPONSE": encodeBase64Json(paymentResponseMeta) }
       );
     } catch (err) {
       return jsonResponse({ jsonrpc: "2.0", id, error: { code: -32000, message: String(err) } }, 502);
@@ -769,8 +950,36 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
       `- Paid x402 Endpoint Audit ($0.010 USDC): ${url.origin}/v1/trust/x402-endpoint?url=https://example.com/v1/paid`,
       `- Paid Agent Card Audit ($0.010 USDC): ${url.origin}/v1/trust/agent-card?url=https://example.com`,
       `- Discovery Manifest: ${url.origin}/.well-known/x402.json`,
+      `- x402 Resource Index: ${url.origin}/.well-known/x402`,
+      `- OpenAPI 3.1 Spec: ${url.origin}/openapi.json`,
+      `- MCP Server Card: ${url.origin}/.well-known/mcp/server-card.json`,
+      `- A2A Agent Card: ${url.origin}/.well-known/agent-card.json`,
     ].join("\n");
     return new Response(llms, { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8", ...CORS_HEADERS } });
+  }
+
+  if (url.pathname === "/.well-known/x402" && request.method === "GET") {
+    return jsonResponse({
+      version: 1,
+      resources: [
+        `${url.origin}/v1/trust/mcp-audit`,
+        `${url.origin}/v1/trust/x402-endpoint`,
+        `${url.origin}/v1/trust/agent-card`,
+      ],
+      instructions: `x402 v2 Base Mainnet (${BASE_NETWORK}) USDC paid pre-flight trust auditor for MCP servers, x402 endpoints & A2A agent cards. Send GET requests to any resource above to receive HTTP 402 with PAYMENT-REQUIRED, inspect ${url.origin}/openapi.json for schemas and pricing, or connect via Streamable HTTP MCP at ${url.origin}/mcp.`,
+    });
+  }
+
+  if (url.pathname === "/openapi.json" && request.method === "GET") {
+    return jsonResponse(buildOpenApiSpec(url.origin));
+  }
+
+  if ((url.pathname === "/.well-known/mcp/server-card.json" || url.pathname === "/mcp/server-card") && request.method === "GET") {
+    return jsonResponse(buildServerCard(url.origin));
+  }
+
+  if (url.pathname === "/.well-known/agent-card.json" && request.method === "GET") {
+    return jsonResponse(buildAgentCard(url.origin));
   }
 
   if (url.pathname === "/.well-known/mcp.json") {
@@ -805,8 +1014,15 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     });
   }
 
-  if (url.pathname === "/mcp" && request.method === "POST") {
-    return handleMcpPost(request, env, facilitatorUrl, fetchFn);
+  if (url.pathname === "/mcp") {
+    if (request.method === "POST") {
+      return handleMcpPost(request, env, facilitatorUrl, fetchFn);
+    }
+    return jsonResponse(
+      { error: "Method Not Allowed", allowed: ["POST", "OPTIONS"] },
+      405,
+      { Allow: "POST, OPTIONS" }
+    );
   }
 
   if (url.pathname === "/v1/trust/inspect-header" && request.method === "GET") {
