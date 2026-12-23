@@ -2,7 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.importecuadorsa-maker/x402-agent-trust",
   "title": "x402 Agent Trust",
-  "description": "Paid Remote MCP & x402 v2 Base Mainnet USDC trust auditor for scanning remote MCP servers for tool poisoning, auditing x402 endpoints for testnet spoofing, and verifying A2A agent cards.",
+  "description": "Pre-flight trust auditor for MCP tool poisoning, x402 endpoints & A2A cards (Remote MCP + x402).",
+  "websiteUrl": "https://x402-agent-trust.xiaolin-tools.workers.dev",
   "repository": {
     "url": "https://github.com/importecuadorsa-maker/x402-agent-trust",
     "source": "github"
