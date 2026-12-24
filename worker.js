@@ -1040,15 +1040,22 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
   const route = paidRoutes[url.pathname];
   if (route && request.method === "GET") {
     const targetUrl = url.searchParams.get("url");
+    const canonicalResourceUrl = `${url.origin}${url.pathname}`;
+    const paymentHeader = request.headers.get("PAYMENT-SIGNATURE") || request.headers.get("X-PAYMENT");
+
+    if (!paymentHeader) {
+      if (targetUrl !== null && targetUrl !== "") {
+        const urlCheck = isSafePublicHttpsUrl(targetUrl, opts);
+        if (!urlCheck.ok) {
+          return jsonResponse({ error: `Invalid or unsafe target url: ${urlCheck.reason}` }, 400);
+        }
+      }
+      return paymentRequiredResponse(canonicalResourceUrl, route.meta);
+    }
+
     const urlCheck = isSafePublicHttpsUrl(targetUrl, opts);
     if (!urlCheck.ok) {
       return jsonResponse({ error: `Invalid or unsafe target url: ${urlCheck.reason}` }, 400);
-    }
-
-    const canonicalResourceUrl = `${url.origin}${url.pathname}`;
-    const paymentHeader = request.headers.get("PAYMENT-SIGNATURE") || request.headers.get("X-PAYMENT");
-    if (!paymentHeader) {
-      return paymentRequiredResponse(canonicalResourceUrl, route.meta);
     }
 
     const settlement = await verifyAndSettle(paymentHeader, canonicalResourceUrl, route.meta, facilitatorUrl, fetchFn);
