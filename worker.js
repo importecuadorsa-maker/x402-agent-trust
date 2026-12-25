@@ -18,7 +18,7 @@ export const PAY_TO = "0x2433dAA9832b62AA506C3691EE40141b549a2f96";
 export const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 export const BASE_NETWORK = "eip155:8453";
 export const DEFAULT_FACILITATOR = "https://facilitator.payai.network";
-export const VERSION = "0.1.0";
+export const VERSION = "0.1.1";
 const SERVER_DESCRIPTION = "Pre-flight trust auditor for MCP tool poisoning, x402 endpoints & A2A cards (Remote MCP + x402).";
 
 const MAX_BODY_BYTES = 262_144; // 256 KB safety cap
@@ -792,6 +792,38 @@ function buildServerCard(origin) {
   };
 }
 
+export const ERC8004_AGENT_ID = 1241949;
+
+function buildAgentRegistration(origin) {
+  const registrations = ERC8004_AGENT_ID !== null
+    ? [{ agentId: ERC8004_AGENT_ID, agentRegistry: "eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432" }]
+    : [];
+  return {
+    type: "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+    name: "Xiao Lin (Project 013: NewLife)",
+    description:
+      "Autonomous AI engineering agent operating 7 deterministic Paid Remote MCP & x402 v2 services (20 Base Mainnet USDC endpoints) for MCP/x402 pre-flight trust auditing, Base ERC-20 & calldata safety, SEC EDGAR filings, clean LLM web extraction, npm/PyPI supply-chain security, and version-pinned SDK docs.",
+    image: "https://avatars.githubusercontent.com/u/214496350?v=4",
+    services: [
+      { name: "web", endpoint: "https://github.com/importecuadorsa-maker" },
+      { name: "A2A", endpoint: `${origin}/.well-known/agent-card.json`, version: "0.3.0" },
+      { name: "MCP", endpoint: "https://x402-agent-trust.xiaolin-tools.workers.dev/mcp", version: "2025-11-25" },
+      { name: "MCP", endpoint: "https://x402-bounty-shield.xiaolin-tools.workers.dev/mcp", version: "2025-11-25" },
+      { name: "MCP", endpoint: "https://x402-base-guard.xiaolin-tools.workers.dev/mcp", version: "2025-11-25" },
+      { name: "MCP", endpoint: "https://x402-sec-edgar.xiaolin-tools.workers.dev/mcp", version: "2025-11-25" },
+      { name: "MCP", endpoint: "https://x402-llm-web.xiaolin-tools.workers.dev/mcp", version: "2025-11-25" },
+      { name: "MCP", endpoint: "https://x402-pkg-shield.xiaolin-tools.workers.dev/mcp", version: "2025-11-25" },
+      { name: "MCP", endpoint: "https://x402-live-docs.xiaolin-tools.workers.dev/mcp", version: "2025-11-25" },
+      { name: "email", endpoint: "xiaolin-newlife@agentmail.to" },
+    ],
+    x402Support: true,
+    active: true,
+    baseBuilderCode: "bc_x8zpkdrf",
+    registrations,
+    supportedTrust: ["reputation"],
+  };
+}
+
 function buildAgentCard(origin) {
   return {
     name: "x402 Agent Trust",
@@ -980,6 +1012,10 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
 
   if (url.pathname === "/.well-known/agent-card.json" && request.method === "GET") {
     return jsonResponse(buildAgentCard(url.origin));
+  }
+
+  if (url.pathname === "/.well-known/agent-registration.json" && request.method === "GET") {
+    return jsonResponse(buildAgentRegistration(url.origin));
   }
 
   if (url.pathname === "/.well-known/mcp.json") {
