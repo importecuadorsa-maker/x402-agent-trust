@@ -816,6 +816,7 @@ function buildAgentRegistration(origin) {
       { name: "MCP", endpoint: "https://x402-live-docs.xiaolin-tools.workers.dev/mcp", version: "2025-11-25" },
       { name: "MCP", endpoint: "https://x402-crypto-intel.xiaolin-tools.workers.dev/mcp", version: "2025-11-25" },
       { name: "MCP", endpoint: "https://x402-domain-intel.xiaolin-tools.workers.dev/mcp", version: "2025-11-25" },
+      { name: "MCP", endpoint: "https://x402-biotech-intel.xiaolin-tools.workers.dev/mcp", version: "2025-11-25" },
       { name: "email", endpoint: "xiaolin-newlife@agentmail.to" },
     ],
     x402Support: true,
