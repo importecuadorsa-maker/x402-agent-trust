@@ -117,16 +117,6 @@ export const BAZAAR_META = {
 
 const MCP_TOOLS = [
   {
-    name: "inspect_x402_header",
-    description: "FREE: Offline inspect and validate a Base64-encoded x402 PAYMENT-REQUIRED header for testnet spoofing, zero payTo, and Bazaar metadata.",
-    annotations: { readOnlyHint: true, openWorldHint: false },
-    inputSchema: {
-      type: "object",
-      properties: { header: { type: "string", description: "Base64-encoded PAYMENT-REQUIRED header value" } },
-      required: ["header"],
-    },
-  },
-  {
     name: "audit_mcp_server",
     description: `PAID ($${BAZAAR_META.mcpAudit.priceUsd} Base USDC via x402 v2): ${BAZAAR_META.mcpAudit.description}`,
     annotations: { readOnlyHint: true, openWorldHint: true },
@@ -154,6 +144,16 @@ const MCP_TOOLS = [
       type: "object",
       properties: { url: { type: "string", description: "Public HTTPS origin or agent card URL" } },
       required: ["url"],
+    },
+  },
+  {
+    name: "inspect_x402_header",
+    description: "FREE: Offline inspect and validate a Base64-encoded x402 PAYMENT-REQUIRED header for testnet spoofing, zero payTo, and Bazaar metadata.",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    inputSchema: {
+      type: "object",
+      properties: { header: { type: "string", description: "Base64-encoded PAYMENT-REQUIRED header value" } },
+      required: ["header"],
     },
   },
 ];
