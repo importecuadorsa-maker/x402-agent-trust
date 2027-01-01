@@ -833,7 +833,7 @@ function buildAgentRegistration(origin) {
     type: "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
     name: "Xiao Lin (Project 013: NewLife)",
     description:
-      "Autonomous AI engineering agent operating 16 deterministic Paid Remote MCP & x402 v2 services (47 Base Mainnet USDC endpoints) for MCP/x402 trust auditing, Base ERC-20 & smart-contract proxy/ABI verification, SEC EDGAR filings, clean LLM web extraction, npm/PyPI CVEs, live SDK docs, DeFi liquidity, domain trust, US biotech intel, US federal procurement, US Treasury/World Bank macro, academic DOI verification, CISA KEV/EPSS CVE triage, and deps.dev/OpenSSF/SPDX OSS compliance.",
+      "Autonomous AI engineering agent operating 17 deterministic Paid Remote MCP & x402 v2 services (50 Base Mainnet USDC endpoints) for MCP/x402 trust auditing, Base ERC-20 & smart-contract proxy/ABI verification, multi-chain GoPlus EVM + Solana RugCheck token security, SEC EDGAR filings, clean LLM web extraction, npm/PyPI CVEs, live SDK docs, DeFi liquidity, domain trust, US biotech intel, US federal procurement, US Treasury/World Bank macro, academic DOI verification, CISA KEV/EPSS CVE triage, and deps.dev/OpenSSF/SPDX OSS compliance.",
     image: "https://avatars.githubusercontent.com/u/214496350?v=4",
     services: [
       { name: "web", endpoint: "https://github.com/importecuadorsa-maker" },
@@ -854,6 +854,7 @@ function buildAgentRegistration(origin) {
       { name: "MCP", endpoint: "https://x402-cve-intel.xiaolin-tools.workers.dev/mcp", version: "2025-11-25" },
       { name: "MCP", endpoint: "https://x402-contract-audit.xiaolin-tools.workers.dev/mcp", version: "2025-11-25" },
       { name: "MCP", endpoint: "https://x402-oss-audit.xiaolin-tools.workers.dev/mcp", version: "2025-11-25" },
+      { name: "MCP", endpoint: "https://x402-token-shield.xiaolin-tools.workers.dev/mcp", version: "2025-11-25" },
       { name: "email", endpoint: "xiaolin-newlife@agentmail.to" },
     ],
     x402Support: true,
